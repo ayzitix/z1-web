@@ -254,6 +254,12 @@ export const services = {
       return TOOL_SCHEMAS
     },
 
+    /** All of this module's tools read public data and change no workspace files. */
+    mutations(name) {
+      if (!Object.hasOwn(HANDLERS, name)) throw new Error(`unknown tool "${name}"`)
+      return []
+    },
+
     /** Run one tool by name. Unknown names and bad arguments throw. */
     async call(name, args) {
       if (typeof name !== 'string' || name.length === 0) {

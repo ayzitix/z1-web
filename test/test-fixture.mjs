@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs'
 const clock = { now: Date.now() }
 Date.now = () => clock.now
 
-const { services } = await import('/home/oleksii/Projects/z1-web/module/index.js')
-const { cacheSize, cleanUrl, clearCache } = await import('/home/oleksii/Projects/z1-web/module/lib/search.js')
+const { services } = await import('../module/index.js')
+const { cacheSize, cleanUrl, clearCache } = await import('../module/lib/search.js')
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'))
 const SEARCH = fixture('search')
@@ -69,6 +69,8 @@ const footerOf = (text) => text.split('\n').find((line) => line.startsWith('(sea
 // --- schema ----------------------------------------------------------------
 const schemas = tool().list()
 check('five tools are listed', schemas.length === 5)
+check('web tools declare no workspace mutations', schemas.every(({ name }) => tool().mutations(name).length === 0))
+check('mutation discovery refuses an unknown tool', (await errorOf(() => tool().mutations('web.crawl'))).includes('unknown tool'))
 check('names are web.search / web.fetch / stack.search / github.issues / web.status',
   schemas.map((s) => s.name).join(',') === 'web.search,web.fetch,stack.search,github.issues,web.status')
 check('search requires only query', JSON.stringify(schemas[0].parameters.required) === '["query"]')

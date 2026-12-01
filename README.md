@@ -35,7 +35,7 @@ An install is therefore two steps — get the repo, then propose its `module/`:
 ```bash
 git clone https://github.com/ayzitix/z1-web ~/Projects/z1-web
 z1 module propose ~/Projects/z1-web/module
-z1 module approve com.z1.web@0.3.3
+z1 module approve com.z1.web@0.3.4
 ```
 
 Then enable a tool in a z1 session:

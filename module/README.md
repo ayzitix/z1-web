@@ -1,6 +1,6 @@
 # com.z1.web
 
-The agent's own web tools for z1 workers. Version `0.3.3`, module id
+The agent's own web tools for z1 workers. Version `0.3.4`, module id
 `com.z1.web`, MIT.
 
 Five tools, one worker-mode `tools` service, no accounts and no API keys:
@@ -233,7 +233,7 @@ never the repository root:
 
 ```bash
 z1 module propose ~/Projects/z1-web/module
-z1 module approve com.z1.web@0.3.3
+z1 module approve com.z1.web@0.3.4
 ```
 
 `propose` copies the whole `module/` directory (`manifest.json`, `index.js`,
