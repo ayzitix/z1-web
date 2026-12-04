@@ -1,11 +1,6 @@
-// Offline `web.fetch` and `web.status`: a fake broker that answers only URLs the
-// manifest grants — `*` for public hosts, `127.0.0.1:8888` / `[::1]:8888` for
-// loopback — so nothing here opens a socket or talks to a backend.
+// Offline web.fetch checks through a fake public-only HTTP broker.
 import { services } from '../module/index.js'
 import { cacheBytes, cacheSize, clearCache } from '../module/lib/fetch.js'
-
-delete process.env.Z1_SEARX_STATE
-delete process.env.Z1_SEARX_URL
 
 let checks = 0
 let failures = 0
@@ -30,26 +25,10 @@ async function errorOf(fn) {
 
 const call = (ctx, name, args) => services.tools(ctx).call(name, args)
 
-// --- fake host with the new host:port grant --------------------------------
-
-/**
- * The grant the manifest asks for, applied the way the host must apply it: a
- * loopback address is allowed only on the port it names. That is the whole point
- * of `127.0.0.1:8888` — a bare `127.0.0.1` grant would hand the model every
- * local service on the machine.
- */
-const GRANT = [
-  { host: '127.0.0.1', port: 8888 },
-  { host: '[::1]', port: 8888 },
-]
-
 function refusalFor(url) {
-  const parsed = new URL(url)
-  const loopback = parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]' || parsed.hostname === 'localhost'
-  if (!loopback) return undefined
-  const port = parsed.port === '' ? 80 : Number(parsed.port)
-  const granted = GRANT.some((entry) => entry.host === parsed.hostname && entry.port === port)
-  return granted ? undefined : `net.request denied for host "${parsed.hostname}:${port}": host is outside the granted patterns`
+  const host = new URL(url).hostname
+  return ['127.0.0.1', '[::1]', 'localhost'].includes(host)
+    ? 'loopback is outside the granted patterns' : undefined
 }
 
 /** Fake host broker: enforces the grant, records each request, routes by URL. */
@@ -68,46 +47,13 @@ function broker(route = () => ({ status: 200, headers: { 'content-type': 'text/h
   return { ctx, requests }
 }
 
-const json = (body, headers = {}) => ({ status: 200, headers: { 'content-type': 'application/json', ...headers }, body })
-const text = (body) => ({ status: 200, headers: { 'content-type': 'text/plain' }, body })
 const html = (body) => ({ status: 200, headers: { 'content-type': 'text/html' }, body })
 
-// --- loopback grant --------------------------------------------------------
-
-clearCache()
-{
+for (const url of ['http://127.0.0.1:35545/x', 'http://127.0.0.1:8888/x', 'http://[::1]:8888/x']) {
   const { ctx, requests } = broker()
-  const refused = await errorOf(() => call(ctx, 'web.fetch', { url: 'http://127.0.0.1:35545/x' }))
-  check('web.fetch refuses a loopback port that is not the backend',
-    refused.startsWith('web.fetch: loopback is granted only for the local SearXNG at 127.0.0.1:8888') &&
-      refused.includes('127.0.0.1:35545 is not the backend'),
-    refused)
-  check('that refusal costs no request', requests.length === 0, `${requests.length}`)
-}
-
-{
-  const { ctx, requests } = broker(() => text('OK'))
-  const answer = await call(ctx, 'web.fetch', { url: 'http://127.0.0.1:8888/healthz' })
-  check('the granted loopback port is reachable through the broker',
-    /^\(text\/plain · 2 chars · showing 1–2 · \d+ ms · cached: no\)\n\nOK$/.test(answer), JSON.stringify(answer))
-  check('the granted request is the only one that left the module', requests.length === 1, `${requests.length}`)
-}
-
-{
-  const { ctx, requests } = broker(() => text('OK'))
-  const answer = await call(ctx, 'web.fetch', { url: 'http://[::1]:8888/healthz' })
-  check('the IPv6 loopback grant works too',
-    answer.includes('· 2 chars ·') && (requests[0]?.url ?? '').startsWith('http://[::1]:8888/'),
-    requests[0]?.url ?? answer)
-}
-
-{
-  const { ctx } = broker()
-  const refusal = await errorOf(() => ctx.net.request({ url: 'http://127.0.0.1:35545/admin' }))
-  check('the fake host refuses that port even without the local check',
-    refusal.includes('outside the granted patterns') && refusal.includes('127.0.0.1:35545'), refusal)
-  const allowed = await errorOf(() => ctx.net.request({ url: 'http://127.0.0.1:8888/healthz' }))
-  check('the fake host allows the granted host:port', allowed === '(no error)', allowed)
+  const refused = await errorOf(() => call(ctx, 'web.fetch', { url }))
+  check('web.fetch refuses loopback before making a request',
+    refused.startsWith('web.fetch: url must point to a public host') && requests.length === 0, refused)
 }
 
 // --- cache ----------------------------------------------------------------
@@ -147,71 +93,6 @@ clearCache()
   check('the evicted page is fetched again', requests.length === 3, `${requests.length}`)
   check('the cache is keyed by URL, so the other page is still there', cacheSize() === 1)
 }
-
-// --- web.status fingerprint ------------------------------------------------
-
-process.env.Z1_SEARX_URL = 'http://127.0.0.1:8888'
-const line = (answer) => answer.split('\n')[0]
-
-{
-  const { ctx, requests } = broker(() => text('OK'))
-  const answer = await call(ctx, 'web.status', {})
-  check('HTTP 200 + OK is healthy, with the probe time',
-    /^searxng · http:\/\/127\.0\.0\.1:8888 · healthy · \d+ ms$/.test(line(answer)), line(answer))
-  check('a healthy probe stops at /healthz',
-    requests.length === 1 && new URL(requests[0].url).pathname === '/healthz', requests.map((r) => r.url).join(' '))
-}
-
-{
-  const page = '<html><body>proxy landing page</body></html>'
-  const { ctx, requests } = broker(() => html(page))
-  const answer = await call(ctx, 'web.status', {})
-  check('HTTP 200 with an HTML page is unhealthy, never healthy',
-    line(answer) === 'searxng · http://127.0.0.1:8888 · unhealthy · HTTP 200 but the body is not SearXNG (no OK from /healthz, no searxng in /config)',
-    line(answer))
-  check('a 200 that is not SearXNG is confirmed by /config',
-    requests.map((request) => new URL(request.url).pathname).join(',') === '/healthz,/config',
-    requests.map((request) => new URL(request.url).pathname).join(','))
-}
-
-{
-  const { ctx } = broker(() => ({ status: 500, headers: {}, body: 'boom' }))
-  const answer = await call(ctx, 'web.status', {})
-  check('HTTP 500 is unhealthy with the status as its reason',
-    line(answer) === 'searxng · http://127.0.0.1:8888 · unhealthy · HTTP 500', line(answer))
-}
-
-{
-  const { ctx } = broker((url) => url.endsWith('/healthz')
-    ? html('<html><body>landing</body></html>')
-    : json('{"brand":{"name":"searxng"}}'))
-  const answer = await call(ctx, 'web.status', {})
-  check('/config JSON naming searxng rescues a non-OK /healthz',
-    /^searxng · http:\/\/127\.0\.0\.1:8888 · healthy · \d+ ms$/.test(line(answer)), line(answer))
-}
-
-{
-  const { ctx } = broker(() => json('{"brand":{"name":"gitea"}}'))
-  const answer = await call(ctx, 'web.status', {})
-  check('another service on port 8888 is called unhealthy, not healthy',
-    outLineIsUnhealthy(answer), line(answer))
-}
-
-function outLineIsUnhealthy(answer) {
-  return line(answer).startsWith('searxng · http://127.0.0.1:8888 · unhealthy · ')
-}
-
-{
-  const { ctx } = broker(() => {
-    throw new Error('fetch failed')
-  })
-  const answer = await call(ctx, 'web.status', {})
-  check('a dead backend is down, and status never throws',
-    line(answer) === 'searxng · http://127.0.0.1:8888 · down · connection refused · z1 starts it on launch (first run installs ~120 MB)',
-    line(answer))
-}
-
-delete process.env.Z1_SEARX_URL
 
 console.log(`\n${failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`} — ${checks} checks`)
 process.exit(failures === 0 ? 0 : 1)

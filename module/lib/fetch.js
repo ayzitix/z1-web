@@ -47,9 +47,7 @@ import {
   isLoopbackHostname,
   redactUrl,
   requestText,
-  SEARX_PORT,
   timeoutMs,
-  urlPort,
   VERSION,
   WebError,
 } from './net.js'
@@ -145,17 +143,7 @@ export function readParams(raw) {
   if (parsed.username !== '' || parsed.password !== '') {
     fail('url must not contain credentials (user:pass@); remove them and use a public URL')
   }
-  // The manifest grants `127.0.0.1:8888` / `[::1]:8888`, not the loopback
-  // interface, so a page (or a model following one) cannot read an unrelated
-  // local service such as a dev server's `/admin`. The host enforces the grant;
-  // this local check makes the intent explicit and costs no request. It is not
-  // a substitute for the host: redirects are re-checked there.
-  if (isLoopbackHostname(parsed.hostname) && urlPort(parsed) !== SEARX_PORT) {
-    fail(
-      `loopback is granted only for the local SearXNG at 127.0.0.1:${SEARX_PORT} ` +
-        `(and [::1]:${SEARX_PORT}) · ${parsed.hostname}:${urlPort(parsed)} is not the backend`,
-    )
-  }
+  if (isLoopbackHostname(parsed.hostname)) fail('url must point to a public host. Use browser.use for local previews.')
   // A fragment is client-side only: it is never sent and cannot change the
   // response. Dropping it here means `#section` and the bare URL share one
   // cache entry instead of downloading and storing the same page twice.

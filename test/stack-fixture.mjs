@@ -100,7 +100,7 @@ const ITEMS = {
     requests[0].url.startsWith('https://api.stackexchange.com/2.3/search/advanced?'), requests[0].url)
   check('tags are semicolon-joined', new URL(requests[0].url).searchParams.get('tagged') === 'rust;borrow-checker')
   check('the request identifies the module',
-    requests[0].headers['user-agent'] === 'z1-web/0.3.3', requests[0].headers['user-agent'])
+    requests[0].headers['user-agent'] === 'z1-web/0.4.0', requests[0].headers['user-agent'])
 
   const lines = text.split('\n')
   check('two usable items are rendered, malformed ones dropped',

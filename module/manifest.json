@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "com.z1.web",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "title": "z1 web",
-  "description": "Web search via a local SearXNG backend, page fetch to readable text, plus keyless Stack Exchange and GitHub issue search for z1 workers",
+  "description": "Public URL reading and keyless Stack Exchange and GitHub issue search for z1 workers",
   "author": "z1",
   "license": "MIT",
   "engines": {
@@ -20,7 +20,7 @@
   ],
   "capabilities": {
     "net": {
-      "hosts": ["*", "127.0.0.1:8888", "[::1]:8888"]
+      "hosts": ["*"]
     }
   },
   "limits": {

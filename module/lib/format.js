@@ -1,33 +1,7 @@
-/**
- * Model-facing rendering: numbered text, never JSON.
- *
- * A search costs tokens in proportion to its output, so the record is three
- * lines at most and the footer is one short parenthetical:
- *
- * ```
- * 1. TypeScript: JavaScript With Syntax For Types. — https://www.typescriptlang.org/
- *    TypeScript is a strongly typed programming language that builds on JavaScript…
- * (searxng · 8 of 46 results · 132 ms · cached)
- * ```
- *
- * Rules that matter to a model reading this:
- *
- * - Titles are clipped to 160 characters and snippets to 300, on code-point
- *   boundaries (a surrogate pair is never split), with `…` marking a cut.
- *   Snippets collapse to one line: a newline inside a snippet would look like
- *   a new result and break the numbering.
- * - Control characters, bidi overrides and zero-width marks from a scraped
- *   page are escaped or removed, so a hostile result cannot rewrite the output
- *   around it.
- * - Results are untrusted text. Nothing here executes or follows them, and the
- *   tool description says so; the renderer's job is only to keep them inert.
- *
- * @module z1-web/format
- */
+/** Format and sanitize text returned by public web tools. */
 
 /** Titles (search results, page `<title>`, issue titles) are clipped here. */
 export const TITLE_MAX = 160
-const SNIPPET_MAX = 300
 
 /** C0/C1 controls, bidi overrides and zero-width marks that can rewrite a line. */
 const UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
@@ -57,17 +31,6 @@ export function clip(text, max) {
   if (points.length <= max) return text
   const cut = points.slice(0, Math.max(0, max - 1)).join('').replace(/\s+$/, '')
   return `${cut}…`
-}
-
-/**
- * One result: title, URL, then an indented snippet (omitted when empty).
- */
-export function renderResult(result, index) {
-  const title = clip(oneLine(result.title), TITLE_MAX) || '(untitled)'
-  const lines = [`${index}. ${title} — ${result.url}`]
-  const snippet = clip(oneLine(result.snippet ?? ''), SNIPPET_MAX)
-  if (snippet !== '') lines.push(`   ${snippet}`)
-  return lines.join('\n')
 }
 
 /**
@@ -144,62 +107,6 @@ export function stripFooterTail(text) {
 export function titleLine(title, url) {
   return `title: ${title} — ${url}`
 }
-
-/**
- * The whole result list plus its footer. `total` is how many results SearXNG
- * returned before de-duplication, `site` filtering and `count` clipping, so
- * the footer tells the model whether it is seeing a slice.
- *
- * `pages` is how many SearXNG result pages were requested (SearXNG serves ten
- * per page). `maxNote` says `max 10 per page` when the model asked for more
- * than a page and the backend could not fill it: the footer never pretends a
- * short answer is the whole result set. `unresponsive` names engines SearXNG
- * reported as failed, on its own line, because a thin answer without that line
- * looks like a search that simply found nothing.
- */
-export function renderResults({ results, total, ms, cached = false, pages = 1, maxNote = false, unresponsive = [] }) {
-  const body = results.map((result, index) => renderResult(result, index + 1)).join('\n')
-  const parts = ['searxng', `${results.length} of ${total} results`]
-  if (pages > 1) parts.push(`${pages} pages`)
-  parts.push(`${ms} ms`)
-  if (cached) parts.push('cached')
-  if (maxNote) parts.push('max 10 per page')
-  const lines = body === '' ? [] : [body]
-  lines.push(`(${parts.join(' · ')})`)
-  if (unresponsive.length > 0) lines.push(engineLine(unresponsive))
-  return lines.join('\n')
-}
-
-/** `(2 engines unresponsive: google, brave)` — its own line, clearly a fact. */
-export function engineLine(unresponsive) {
-  const count = unresponsive.length
-  return `(${count} ${count === 1 ? 'engine' : 'engines'} unresponsive: ${unresponsive.join(', ')})`
-}
-
-/**
- * The empty answer. It names the query, so the model can see what was actually
- * sent (including an appended `site:`), and it lists the three moves that
- * usually help instead of leaving the model to retry blindly. When SearXNG
- * reported failed engines the line says so instead of implying a clean zero.
- */
-export function renderEmpty({ query, note, unresponsive = [] }) {
-  const head = `(no results for ${JSON.stringify(query)}`
-  const notePart = note !== undefined && note !== '' ? `; ${note}` : ''
-  if (unresponsive.length > 0) {
-    const count = unresponsive.length
-    return (
-      `${head}${notePart} · ${count} ${count === 1 ? 'engine' : 'engines'} unresponsive: ` +
-      `${unresponsive.join(', ')} — likely rate-limited or blocked; retry later, ` +
-      'try shorter keywords, or fetch a known URL)'
-    )
-  }
-  const hint = 'try shorter keywords, drop site:/recency, or fetch a known URL'
-  return `${head}${notePart}; ${hint})`
-}
-
-// ---------------------------------------------------------------------------
-// Stack Exchange and GitHub
-// ---------------------------------------------------------------------------
 
 /**
  * One question: title and link, then the facts a model needs to decide whether
@@ -289,25 +196,3 @@ export function renderGithubEmpty({ query, remaining, rateLimit, cached = false 
     : ''
   return `${head}; ${detail}${cached ? ' · cached' : ''}${tail})`
 }
-
-/**
- * `web.status`: two lines, never a stack trace.
- *
- * The first line is the SearXNG backend — `healthy`, `starting` while z1 is
- * installing or launching it, `down` otherwise. The second says that the two
- * public-API tools need no backend at all, which is the useful thing to know
- * when the backend is missing: search still works.
- */
-export function renderStatus({ url, state, detail, override = false, githubAuthed = false }) {
-  const first = ['searxng', url, state]
-  if (detail !== undefined && detail !== '') first.push(detail)
-
-  const quota = githubAuthed ? 'GitHub 30/min with Z1_GITHUB_TOKEN' : 'GitHub 10/min anonymous'
-  const second = [
-    'stack.search · github.issues · keyless · available',
-    `(Stack Exchange 300/day per IP · ${quota})`,
-  ]
-  if (override) second.push('Z1_SEARX_URL override')
-  return `${first.join(' · ')}\n${second.join(' ')}`
-}
-

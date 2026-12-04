@@ -1,87 +1,12 @@
-/**
- * Environment, HTTP and error plumbing shared by the web tools.
- *
- * Everything a tool needs that is not SearXNG-specific lives here, so
- * `web.search`, `web.fetch` and the two API searches share one broker, one
- * deadline and one error classification:
- *
- * - `searxBaseUrl()` / `timeoutMs()` read `Z1_SEARX_URL` (default
- *   `http://127.0.0.1:8888`) and `Z1_WEB_TIMEOUT_MS` (default 15000) once per
- *   call, so a long-lived worker sees an edited environment only after the
- *   host restarts it — the values are read fresh, not cached in a module
- *   constant that a test cannot change.
- * - `requestText()` is the only place that touches `ctx.net.request`. It adds
- *   the deadline (`AbortController` + `Promise.race`; the host also caps at
- *   30 s and 1 MiB) and turns every failure into one `WebError` with a `kind`
- *   of `unreachable`, `timeout`, `denied`, `http` or `invalid`, so callers
- *   write the user-facing sentence in one place instead of matching strings.
- * - `redactUrl()` strips `user:pass@` before a URL is logged, echoed in an
- *   error or shown in `web.status`. There are no credentials in a loopback
- *   SearXNG, but the module must not be the thing that prints them if someone
- *   points `Z1_SEARX_URL` at a password-protected instance.
- *
- * A refused connection or a DNS failure reaches a worker as a rejected
- * `ctx.net.request` (Node's `TypeError: fetch failed` with a `cause.code`), so
- * the classification below reads `err.cause` as well: the tool result should
- * say "start the backend", never "fetch failed".
- *
- * @module z1-web/net
- */
+/** Environment, HTTP deadlines and errors shared by the web tools. */
 
 /** Matches the manifest version; also every tool's User-Agent suffix. */
-export const VERSION = '0.3.3'
+export const VERSION = '0.4.0'
 
-export const DEFAULT_SEARX_URL = 'http://127.0.0.1:8888'
-/**
- * The one loopback port the manifest grants. `capabilities.net.hosts` names
- * `127.0.0.1:8888` and `[::1]:8888`, not the whole interface, so a page cannot
- * be coaxed into reading an unrelated local service (`web.fetch
- * http://127.0.0.1:35545/admin`). The SDK's host matcher must accept a
- * `host:port` pattern for that grant to be enforceable; see the README.
- */
-export const SEARX_PORT = 8888
 export const DEFAULT_TIMEOUT_MS = 15_000
 /** The host aborts its own fetch at 30 s; asking for more cannot succeed. */
 const MAX_TIMEOUT_MS = 30_000
 const MIN_TIMEOUT_MS = 250
-
-/** The SearXNG base URL, trailing slashes removed and credentials intact. */
-export function searxBaseUrl() {
-  const raw = (process.env['Z1_SEARX_URL'] ?? '').trim()
-  if (raw === '') return DEFAULT_SEARX_URL
-  return raw.replace(/\/+$/, '')
-}
-
-/** `true` when the base URL came from the environment rather than the default. */
-export function searxBaseUrlIsOverride() {
-  return (process.env['Z1_SEARX_URL'] ?? '').trim() !== ''
-}
-
-/**
- * `user:pass@` in `Z1_SEARX_URL`, or `undefined`. A loopback SearXNG needs no
- * authentication, and a base URL carrying credentials would be sent to the
- * broker — and could end up in an error or a cache key. The caller refuses the
- * call before any request instead of quietly redacting the display.
- */
-export function searxCredentialError() {
-  const raw = (process.env['Z1_SEARX_URL'] ?? '').trim()
-  if (raw === '') return undefined
-  if (!urlHasCredentials(raw)) return undefined
-  return (
-    'Z1_SEARX_URL must not contain credentials (user:pass@); remove them — ' +
-    'a loopback SearXNG needs no authentication'
-  )
-}
-
-/** `true` when a URL carries a username or password. */
-export function urlHasCredentials(url) {
-  try {
-    const parsed = new URL(url)
-    return parsed.username !== '' || parsed.password !== ''
-  } catch {
-    return /\/\/[^/@\s]*@/.test(String(url))
-  }
-}
 
 /** `true` for an address that reaches this machine (127/8, ::1, localhost). */
 export function isLoopbackHostname(hostname) {
@@ -90,13 +15,7 @@ export function isLoopbackHostname(hostname) {
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
 }
 
-/** The effective port of a parsed URL (`http` 80, `https` 443 when omitted). */
-export function urlPort(parsed) {
-  if (parsed.port !== '') return Number(parsed.port)
-  return parsed.protocol === 'https:' ? 443 : 80
-}
-
-/** The search deadline in milliseconds; out-of-range values fall back. */
+/** The network deadline in milliseconds; out-of-range values fall back. */
 export function timeoutMs() {
   return readTimeout(process.env['Z1_WEB_TIMEOUT_MS'], DEFAULT_TIMEOUT_MS)
 }
